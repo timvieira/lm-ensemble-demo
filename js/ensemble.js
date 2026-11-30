@@ -678,13 +678,13 @@ const ENSEMBLE_EXPLAIN = {
   },
   model: {
     title: 'The model',
-    body: `<p><b>Qwen3 14B</b> with 4-bit (AWQ) weights, the same weights as the diversity demo. It is a chat model, but like any language model it gives a probability to every continuation of any text, so it can be used either way: see <b>Prompt format</b>.</p>
+    body: `<p><b>Qwen3 14B</b> with 4-bit (AWQ) weights. It is a chat model, but like any language model it gives a probability to every continuation of any text, so it can be used either way: see <b>Prompt format</b>.</p>
       <p><b>GPT-2</b> (124M parameters), the model of the paper's Fig. 1. It only continues text: it has no chat template.</p>
       <p>Both run on the demo's GPU on Modal or on a Hugging Face Space: see <b>Runs on</b>. Running new prompts needs a free Hugging Face account; the example pairs are cached and need nothing.</p>`,
   },
   backend: {
     title: 'Where runs happen',
-    body: `<p><b>Modal</b>: the demo's own GPU (an L40S), paid from the demo's monthly budget; each visitor gets 20 runs a day, shared with the diversity demo.</p>
+    body: `<p><b>Modal</b>: the demo's own GPU (an L40S), paid from the demo's monthly budget; each visitor gets 20 runs a day.</p>
       <p><b>Hugging Face Space</b>: a ZeroGPU Space. Each run uses <i>your</i> Hugging Face account's daily GPU quota. A Space that has had no visitors for a while sleeps, so a first run can take a few minutes while it wakes up and loads the model.</p>
       <p>Both run the same model weights and the same sampler, so either draws from any proposal (see <b>The proposal</b>). Either way, running new prompts needs a free Hugging Face sign-in; the example pairs are cached and need nothing.</p>`,
   },
