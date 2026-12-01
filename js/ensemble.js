@@ -144,9 +144,10 @@ function setFormat() {
   keepExample(c, was);
   settingsChanged();
 }
-// The defaults are the cached pools' settings: the product with equal weights at T' = ½, which is p_A · p_B token by
-// token (drawn by the earlier sampler; see the "proposal" explainer).
-const DEFAULTS = { N: 200, ptau: 0, pw: 0.5, Tprime: 0.5, maxNewTokens: 32 };
+// The defaults are the cached pools' settings: the product with equal weights, √(p_A p_B) token by token (Tim, 1 Dec).
+// The proposal's temperature T′ is fixed at 1 (no knob: the paper has none), so the proposal is the local f-ensemble
+// itself; requests still send it, as the backends take it.
+const DEFAULTS = { N: 200, ptau: 0, pw: 0.5, Tprime: 1, maxNewTokens: 32 };
 // Ended by the Max-tokens rule (schema 3 has only `end`; schema 2's cut-off completions also have end "max").
 const atLimit = (s) => s.end === 'max';
 const r2 = (x) => Math.round(100 * x) / 100;
@@ -156,15 +157,15 @@ function readConfig() {
   return { model: pmodel(), fmt: pfmt(), A: $('#pa').value.trim(), B: $('#pb').value.trim(), C: $('#pc').value.trim(),
     N: Math.round(+$('#n').value), maxNewTokens: Math.round(+$('#maxtok').value), backend: pbackend(),
     // The proposal (space/ensemble_lib.py): τ′ as typed and parsed, w_A, how the weights move, T′.
-    pweights: $('#proposal').value, ptauText, ptau: parseTau(ptauText), pw: r2(num('#pw')), Tprime: r2(num('#tp')) };
+    pweights: $('#proposal').value, ptauText, ptau: parseTau(ptauText), pw: r2(num('#pw')), Tprime: DEFAULTS.Tprime };
 }
-const bad = (c) => ({ ptau: Number.isNaN(c.ptau), pw: !(c.pw >= 0 && c.pw <= 1), tp: !(c.Tprime >= 0.1 && c.Tprime <= 2) });
+const bad = (c) => ({ ptau: Number.isNaN(c.ptau), pw: !(c.pw >= 0 && c.pw <= 1) });
 function restore(c) {
   $('#model').value = c.model; syncModel(); $('#fmt').value = c.fmt; fillExamples();
   if (BACKENDS[c.backend]) $('#backend').value = c.backend;
   $('#pa').value = c.A; $('#pb').value = c.B; $('#pc').value = c.C;
   $('#n').value = c.N; $('#maxtok').value = c.maxNewTokens;
-  if (c.ptauText != null) { $('#ptau').value = c.ptauText; $('#pw').value = c.pw; $('#proposal').value = c.pweights; $('#tp').value = c.Tprime; }
+  if (c.ptauText != null) { $('#ptau').value = c.ptauText; $('#pw').value = c.pw; $('#proposal').value = c.pweights; }
   syncGo();
 }
 function cachedFor(c) {
@@ -180,7 +181,7 @@ const runKey = (c) => JSON.stringify([c.model, c.fmt, c.A, c.B, c.C, c.N, ...pro
 const RUNS = new Map();   // this visit's live runs, by their settings
 function syncGo() {
   const c = readConfig(), b = bad(c);
-  for (const [k, id] of [['ptau', '#ptau'], ['pw', '#pw'], ['tp', '#tp']]) $(id).setAttribute('aria-invalid', String(b[k]));
+  for (const [k, id] of [['ptau', '#ptau'], ['pw', '#pw']]) $(id).setAttribute('aria-invalid', String(b[k]));
   $('#go').disabled = !(c.A && c.B && !b.ptau && !b.pw && !b.tp);
   $('#adv-sum').textContent = `${MODELS[pmodel()].label} · ${$('#n').value} samples${BACKENDS[pbackend()].short}`;
 }
@@ -309,7 +310,7 @@ function describeProposal(q) {
   const num = (x) => String(+x.toFixed(3)), named = NAMED.find((x) => x.tau === q.tau)?.name;
   const who = q.wA === 1 ? 'prompt A alone' : q.wA === 0 ? 'prompt B alone'
     : `the local ${named ?? `mean with ${tex(`\\tau' = ${num(q.tau)}`)}`}${q.tau === 0 ? '' : q.weights === 'prefix' ? ', weights following the prefix' : ', fixed weights'}${q.wA === 0.5 ? '' : `, ${tex(`w_A = ${num(q.wA)}`)}`}`;
-  return `${who}, ${tex(`T' = ${num(q.Tprime)}`)}${q.earlier ? ' (the earlier sampler)' : ''}`;
+  return `${who}${q.Tprime === 1 ? '' : `, ${tex(`T' = ${num(q.Tprime)}`)}`}${q.earlier ? ' (the earlier sampler)' : ''}`;
 }
 function show(pool, key, how, where) {
   S.pool = pool; S.poolKey = key;
@@ -354,6 +355,8 @@ function readouts(score) {
   $('#sel-sub').innerHTML = `${N} completions, ${distinct} distinct · ${S.score === 'local' ? 'local scores' : 'scored at ' + (tauName(tau()) ?? tex(`\\tau = ${fmt(tau(), 2)}`))}`;
   const rows = [
     [`Uses${xb('ess')}`, `${fmt(S.sum.ess, 1)} of ${N} completions`],
+    // Every "ensemble %" divides by the same Ẑ, whose relative standard error is about √(1/ESS − 1/N).
+    [`Each %${xb('pctErr')}`, `± ${relErrText(S.sum.ess, N)} of itself`],
     [`${tex('\\log \\hat Z')}${xb('logZ')}`, fmt(S.sum.logZ, 2)],
   ];
   $('#readout').innerHTML = rows.map(([k, v]) => `<span class="stat"><span>${k}</span><span class="v">${v}</span></span>`).join('');
@@ -361,6 +364,11 @@ function readouts(score) {
   $('#bar-note').textContent = `${matchMedia('(pointer: coarse)').matches ? 'two fingers to move' : 'Shift-drag to move'} · tap a point to read it`;
 }
 
+// The relative standard error of Ẑ (so of every "ensemble %"): Var(mean w)/mean(w)² ≈ (1/N)(N/ESS − 1).
+function relErrText(ess, N) {
+  const r = Math.sqrt(Math.max(0, 1 / ess - 1 / N));
+  return r < 0.005 ? '0%' : `${fmt(100 * r, r >= 0.1 ? 0 : 1)}%`;
+}
 const SHOWN = 10, LABELLED = 5;   // display only: the list shows ten until "Show all"; the plot labels five
 const pctOf = (p) => (p >= 0.001 ? `${fmt(100 * p, p >= 0.1 ? 0 : 1)}%` : '< 0.1%');
 function cards(rank, gProb) {
@@ -615,7 +623,7 @@ function wire() {
   $('#model').onchange = () => { syncModel(); settingsChanged(); };
   $('#backend').onchange = () => settingsChanged();
   $('#proposal').onchange = () => settingsChanged();
-  ['#pa', '#pb', '#pc', '#n', '#tp', '#maxtok', '#ptau', '#pw'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(S.ct); S.ct = setTimeout(settingsChanged, 250); }));
+  ['#pa', '#pb', '#pc', '#n', '#maxtok', '#ptau', '#pw'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(S.ct); S.ct = setTimeout(settingsChanged, 250); }));
   ['#pa', '#pb'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } }));
   $('#go').onclick = run;
   document.addEventListener('click', (e) => { for (const id of ['#exmenu', '#adv', '#viewmenu']) { const m = $(id); if (m.open && !e.composedPath().includes(m) && !e.target.closest('.xpop')) m.open = false; } });
@@ -659,13 +667,14 @@ const ENSEMBLE_EXPLAIN = {
     title: 'Where the completions come from',
     body: `<p>The completions are drawn one token at a time from a <b>proposal</b> $r$, a <i>local</i> ensemble of A and B. The slider's <i>global</i> ensemble $\\varphi_\\tau$ is then estimated from them by importance sampling, as in the paper (Def. 5.1): completion $y$ gets the weight $\\varphi_\\tau(y)/r(y)$, which the “ensemble %” and $\\log \\hat Z$ use. Moving the slider only reweights the same draws; another proposal needs new draws.</p>
       <p>After the text so far $x$, the next token $y'$ is drawn with probability
-      $$r(y' \\mid x) \\propto \\Big(\\hat w_A\\, p_A(y' \\mid x)^{\\tau'} + \\hat w_B\\, p_B(y' \\mid x)^{\\tau'}\\Big)^{1/(\\tau' T')}.$$</p>
+      $$r(y' \\mid x) \\propto \\Big(\\hat w_A\\, p_A(y' \\mid x)^{\\tau'} + \\hat w_B\\, p_B(y' \\mid x)^{\\tau'}\\Big)^{1/\\tau'}.$$</p>
       <ul>
-        <li><b>Weights following the prefix</b>, the paper's proposal (its shaping function, §5.2): $\\hat w_k \\propto w_k\\, \\vec p_k(x)^{\\tau'}$, where $\\vec p_k(x)$ is the probability of the text so far after prompt $k$. The prompt that likes the text so far gets more say. With $\\tau' = \\tau$, $w_A = \\tfrac12$ and $T' = 1$, it is the proposal the paper calls locally optimal (Prop. 5.2); for the sum ($\\tau = 1$) it is exact, and every weight is the same.</li>
+        <li><b>Weights following the prefix</b>, the paper's proposal (its shaping function, §5.2): $\\hat w_k \\propto w_k\\, \\vec p_k(x)^{\\tau'}$, where $\\vec p_k(x)$ is the probability of the text so far after prompt $k$. The prompt that likes the text so far gets more say. With $\\tau' = \\tau$ and $w_A = \\tfrac12$, it is the proposal the paper calls locally optimal (Prop. 5.2); for the sum ($\\tau = 1$) it is exact, and every weight is the same.</li>
         <li><b>Fixed weights</b>: $\\hat w_k = w_k$ at every step.</li>
       </ul>
       <p>The two agree for the product ($\\tau' = 0$), where the mean is $p_A^{w_A} p_B^{w_B}$. Ending the completion is one choice, scored with each prompt's total probability of ending there, as for the paper's end symbol.</p>
-      <p>The paper's Fig. 1 used beam search; random draws are needed here because the weights need $r(y)$. The cached example pools come from an earlier version of the sampler: the product only, which scored the ending step token by token. That is a slightly different proposal, and their weights use its own probabilities, so they are still correct, with one exception: that version scored a completion that ended at the end of a sentence at exactly <b>Max tokens</b> as an ordinary ending, not by the token limit. That happened to 4 of the 3000 cached draws, whose weight is less than 0.01% of any pool's.</p>`,
+      <p>The proposal stays the same while you move the slider: only the weights change. It is drawn for the product, so the targets far from it (min, max) rest on fewer completions; <b>Uses n of N</b> says how many, and <b>Each %</b> how uncertain the percentages are. The example pools use the defaults, the product with equal weights, at temperature 1 like the paper's experiments.</p>
+      <p>The paper's Fig. 1 used beam search; random draws are needed here because the weights need $r(y)$.</p>`,
   },
   ptau: {
     title: "The proposal's mean $\\tau'$",
@@ -695,10 +704,11 @@ const ENSEMBLE_EXPLAIN = {
       <p>Same weights, two different distributions: a chat model continuing bare text often writes as if in a worksheet or a forum; asked in its template, it answers. In both, the scores are exact probabilities of the same reply under each prompt.</p>`,
   },
   N: { title: 'Samples $N$', body: `<p>How many completions are drawn. The ranking and every readout are computed from these N; more completions represent the ensemble better.</p>` },
-  Tprime: {
-    title: "The proposal's temperature $T'$",
-    body: `<p>Sharpens ($T' &lt; 1$) or flattens ($T' &gt; 1$) the proposal at every step. The paper's experiments use temperature 1 (0.7 on GSM8K); $T'$ is this demo's addition, and it changes only the proposal, not the target. Flatter draws are more varied, but further from the target.</p>
-      <p>For the product, $T' = \\tfrac12$ gives $p_A \\cdot p_B$ token by token, the local product of the paper's Fig. 1, which the cached pools use; $T' = 1$ gives $\\sqrt{p_A p_B}$, the target's product taken token by token.</p>`,
+  pctErr: {
+    title: 'How uncertain each % is',
+    body: `<p>Every “ensemble %” is a completion's score divided by the same estimate $\\hat Z$ of the ensemble's normaliser. The completion's score is exact; $\\hat Z$ is an average of importance weights, and its relative standard error is about
+      $$\\sqrt{\\frac{1}{\\mathrm{ESS}} - \\frac{1}{N}},$$
+      with ESS the effective sample size (<b>Uses n of N</b>). So “± 20%” means each percentage could be about a fifth higher or lower; the ranking does not depend on it. It is an estimate itself, and optimistic when the weights are very uneven.</p>`,
   },
   maxtok: { title: 'Max tokens', body: `<p>A completion ends at the end of its first sentence or line, or after this many tokens, whichever comes first. The limit is part of each prompt’s language model, like the sentence rules: a completion that reaches it ends there with probability 1, under both prompts and under the proposal, so it is scored as a complete completion. It is marked “ended at the token limit”.</p>` },
   stop: {
