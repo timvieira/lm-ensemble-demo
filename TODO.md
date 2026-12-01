@@ -7,11 +7,6 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
 
 ## Needs Tim
 
-- **Which version the page links to.** "Paper ↗" (index.html), README.md, space/README.md and the header of
-  js/ensemble.js cite arXiv:2603.05432. Tim's rule is to cite the conference version: the NeurIPS 2026 paper,
-  openreview.net/forum?id=zWigIoVsHo. Not changed: OpenReview refuses scripts (its API answers 403), so I can't tell
-  whether the forum page is public to visitors who aren't signed in. Needs Tim: is it (a private window shows it), and
-  should the links go there?
 - **What "product" means at τ = 0.** The page's product is √(p_A p_B), normalised (the τ explainer says so). The paper
   (NeurIPS version, as the arXiv v1) uses both. §2 and Fig. 1 use the unweighted product, locally ("multiplies
   next-token probabilities from each prompt at every generation step and normalizes at each step", the sampler's
@@ -115,6 +110,8 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
 
 ## Notes
 
+- **Decided (Tim, 1 Dec): the page links to arXiv** (arXiv:2603.05432) in "Paper ↗", README.md, space/README.md and
+  js/ensemble.js, not to the NeurIPS version on OpenReview.
 - Where the GPU code lives. Decided for now (Tim, 26 Nov): Modal's stays in dpp-lm-demo (`dpp-lm-sampler`:
   modal/app.py, modal/ensemble_lib.py, scripts/ensemble_pool.py) with the pools workflow, which reads dpp-lm-demo's
   data/ensemble/presets.json and commits pools there, so a preset change or new pools must be copied by hand between
