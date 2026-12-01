@@ -7,14 +7,6 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
 
 ## Needs Tim
 
-- **What "product" means at τ = 0.** The page's product is √(p_A p_B), normalised (the τ explainer says so). The paper
-  (NeurIPS version, as the arXiv v1) uses both. §2 and Fig. 1 use the unweighted product, locally ("multiplies
-  next-token probabilities from each prompt at every generation step and normalizes at each step", the sampler's
-  `local`) and globally ("multiplies these string-level probabilities"): p_A·p_B. Table 1 and Eq. (6), with w ∈ Δ^K,
-  give Π p_k^{w_k}, and §6 runs the product (τ = 0) with equal expert weights: √(p_A p_B). Rankings and ρ are the
-  same either way; "ensemble %", log Ẑ and "Uses n of N" are not. Recommended: keep √ (Eq. (6) and §6). Open: which
-  one the page follows.
-
 ## Open
 
 - **The cached pools are schema 2** (the product at T′ = ½, p_A·p_B token by token, the earlier sampler), so the
@@ -110,6 +102,9 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
 
 ## Notes
 
+- **Decided (Tim, 1 Dec): the product is √(p_A p_B)**, normalised: Table 1 and Eq. (6) with equal expert weights,
+  as in §6. (§2 and Fig. 1 use the unweighted p_A·p_B; rankings and ρ are the same, "ensemble %", log Ẑ and
+  "Uses n of N" are not.) The τ explainer already says so.
 - **Decided (Tim, 1 Dec): the page links to arXiv** (arXiv:2603.05432) in "Paper ↗", README.md, space/README.md and
   js/ensemble.js, not to the NeurIPS version on OpenReview.
 - Where the GPU code lives. Decided for now (Tim, 26 Nov): Modal's stays in dpp-lm-demo (`dpp-lm-sampler`:
