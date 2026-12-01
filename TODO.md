@@ -9,11 +9,6 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
 
 ## Open
 
-- **The cached pools are schema 2** (the product at T′ = ½, p_A·p_B token by token, the earlier sampler), so the
-  page's defaults stay at that proposal (DEFAULTS in js/ensemble.js) and the status line says "(the earlier
-  sampler)". Tim (27 Nov): no need to redraw them yet. Their effective sample size is 1.6 to 7.1 of 200 on the text
-  pools (see "Importance weights"). When they are redrawn: dpp-lm-demo's pools workflow (its defaults are the
-  page's proposal), then copy them here by hand.
 - **Importance weights.**
   - The cached pools (the page's default; proposal p_A·p_B token by token, T′ = ½) put the weight on a few draws, so
     log Ẑ and every card's "ensemble %" rest on them. Effective sample size of 200, computed from data/ on 26 Nov:
@@ -124,6 +119,14 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
   (or after `gh auth refresh -s workflow`).
 
 ## Decided: the proposal (26 Nov)
+
+- Tim (1 Dec), after the ESS measurements below: (1) the default proposal is the product with equal weights at
+  T′ = 1 (√(p_A p_B) token by token); (2) the proposal does not follow τ: one pool, and the slider only reweights;
+  (3) T′ has no knob (fixed at 1, as the paper); (4) the page says how uncertain each "ensemble %" is: "Each % ±
+  √(1/ESS − 1/N) of itself", the relative standard error of Ẑ, with an explainer. The cached pools were redrawn
+  with this proposal (dpp-lm-demo's pools workflow, 1 Dec; schema 3). ESS at the product, of 200: Qwen3 14B text
+  45–72 (physicist × author 56.9; was 1.6–7.1), GPT-2 text 163–198, Qwen3 14B chat 122–192 except dessert ×
+  vegetable 1.6 (15 distinct replies, one carrying the weight).
 
 - Tim: importance sampling, not SMC. The proposal is a local f-ensemble with its own τ′, weights and T′, reweighted
   to the global target τ, like the DPP demo's T′ and T.
