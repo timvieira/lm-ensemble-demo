@@ -96,6 +96,43 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
   then a measurement on Qwen3 14B: distinct completions and ESS for an importance-sampling pool vs SMC at each named
   τ, with the 5 × 5 table of run target × reweighted target (for the idea under Later), a few seeds.
 
+- **Done (1 Dec): the sampler and the measurement.** SMC is an option of space/ensemble_lib.py (and dpp-lm-demo's
+  identical modal/ensemble_lib.py): the paper's Algorithm 1, ψ / r weight updates, resampling below threshold × N
+  (systematic by default), records ESS per step, resamplings, ancestors, log Ẑ. tests/test_smc_toy.py (exact Z on
+  the toy model) runs before each Space upload. Measured on Qwen3 14B, physicist × author, text, N = 200, 3 seeds,
+  threshold ½ (dpp-lm-demo's "SMC measurement" workflow, run 46666959460; per-run numbers in its artifact).
+  At each τ, from the paper's proposal for that τ (τ′ = τ, prefix weights, T′ = 1), mean ± sd over seeds:
+
+  | τ | IS: ESS | IS: distinct | SMC: ESS | SMC: distinct | SMC: resamplings | log Ẑ IS | log Ẑ SMC |
+  |---|---|---|---|---|---|---|---|
+  | min | 29.4 ± 4.6 | 185 | 154.7 ± 7.9 | 124 | 2 | −4.0 ± 0.3 | −4.0 ± 0.1 |
+  | harmonic | 32.2 ± 3.4 | 183 | 158.1 ± 8.6 | 124 | 2 | −3.6 ± 0.2 | −3.7 ± 0.0 |
+  | product | 51.9 ± 4.6 | 174 | 116.1 ± 1.9 | 175 | 1 | −3.0 ± 0.1 | −2.9 ± 0.0 |
+  | sum | 200 | 151 | 200 | 156 | 0 | 0.0 | 0.0 |
+  | max | 192.6 ± 1.5 | 149 | 191.8 ± 0.7 | 153 | 0 | 0.7 | 0.7 |
+
+  Every run reweighted to every τ (ESS of 200; rows: where the draws come from):
+
+  | draws | min | harmonic | product | sum | max |
+  |---|---|---|---|---|---|
+  | IS, the page's default (product, T′ = 1) | 20.9 | 24.6 | 51.9 | 25.0 | 24.4 |
+  | SMC toward min | 154.7 | 149.1 | 91.6 ± 18.6 | 31.0 ± 27.6 | 24.5 ± 20.7 |
+  | SMC toward harmonic | 150.8 | 158.1 | 53.9 ± 31.0 | 5.5 | 5.0 |
+  | SMC toward product | 64.0 | 73.2 | 116.1 | 21.1 | 20.6 |
+  | SMC toward sum | 7.2 | 8.3 | 21.5 | 200 | 199.6 |
+  | SMC toward max | 5.3 | 6.2 | 16.6 | 191.1 | 191.8 |
+
+  Read: SMC multiplies the ESS by about 5 at min and harmonic and by 2 at the product, with 2 resamplings at most;
+  its log Ẑ spreads much less across seeds (the paper's RQ3). It costs distinct completions where it resamples
+  twice (185 → 124 of 200; Tim's worry, real but moderate) and none at the product. Sum and max need no
+  resampling: the proposal is already nearly exact. SMC's sampling is also faster here (6.3 s vs 9.3 s), only
+  because its 200 particles run in one batch and IS pools in two of 100. For the reweighting idea (Later): an
+  SMC run toward the product, reweighted, beats the page's default pool 3 times over at min and harmonic and
+  doubles it at the product, and is about equal at sum and max (21 vs 25): the balanced cached pool. Runs toward
+  min or harmonic reweight well to each other but not to sum and max.
+- Next: the particle view and the comparison (IS vs SMC at the same τ), then cached SMC runs for the examples.
+  Open (Tim): whether the example pools become SMC runs toward the product (better at every τ but sum and max).
+
 ## Later
 
 - **SMC's output as a reusable proposal (idea, 1 Dec; consider later).** Run SMC once toward a fixed run target
