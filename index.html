@@ -172,6 +172,10 @@
   .cutoff { color: var(--text-2); font-style: italic; flex-basis: 100%; }
   .empty-txt { color: var(--muted); font-size: 15px; }
   #valid { width: 100%; height: 180px; display: block; margin-top: 4px; }
+  #pview { width: 100%; height: 240px; display: block; margin-top: 4px; touch-action: none; }
+  .pv-text { min-height: 2.6em; font: 15px/1.35 var(--serif); color: var(--text); }
+  .pv-text .tok { border-bottom: 1px solid var(--border); }
+  .pv-text .rs { color: var(--accent); font: 600 11px var(--sans); vertical-align: super; }
   details.about { margin-top: 18px; font-size: 13px; color: var(--text-2); }
   details.about summary { cursor: pointer; font: 500 15px var(--serif); color: var(--text); }
   details.about p { margin: 6px 0; }
@@ -249,6 +253,12 @@
     <p class="sub" id="sel-sub"></p>
     <ol class="cards" id="cards"></ol>
     <button type="button" class="btn more" id="more" hidden></button>
+    <section id="particles" hidden>
+      <h2 style="margin-top:18px">The particles<button type="button" class="xbtn" data-x="particles" aria-label="How to read the particles">?</button></h2>
+      <p class="sub" id="pv-sub"></p>
+      <svg id="pview" aria-label="The SMC run: each particle across the token steps, branching where it resampled"></svg>
+      <p class="sub pv-text" id="pv-text"></p>
+    </section>
     <h2 style="margin-top:18px">Against the “A and B” prompt<button type="button" class="xbtn" data-x="valid" aria-label="What does this check?">?</button></h2>
     <p class="sub" id="valid-sub"></p>
     <svg id="valid" aria-label="Each completion's score against its log p under the explicit prompt"></svg>
@@ -279,10 +289,15 @@
               <label class="field wide"><span class="lab">Model<button type="button" class="xbtn" data-x="model" aria-label="About the model">?</button></span><select id="model"><option value="qwen3-14b" selected>Qwen3 14B, 4-bit (AWQ)</option><option value="gpt2">GPT-2 (124M)</option></select></label>
               <label class="field wide"><span class="lab">Runs on<button type="button" class="xbtn" data-x="backend" aria-label="Where do runs happen?">?</button></span><select id="backend"><option value="modal" selected>Modal (the demo’s GPU)</option><option value="space">Hugging Face Space (your GPU quota)</option></select></label>
               <label class="field wide"><span class="lab">Prompt format<button type="button" class="xbtn" data-x="format" aria-label="What is the prompt format?">?</button></span><select id="fmt"><option value="text" selected>Continue text (as in the paper)</option><option value="chat">Chat (messages and replies)</option></select></label>
-              <div class="menu-head in-grid">The proposal: a local ensemble<button type="button" class="xbtn" data-x="proposal" aria-label="How are the completions drawn?">?</button></div>
-              <label class="field wide"><span class="lab">Its weights</span><select id="proposal"><option value="prefix" selected>follow the prefix (the paper’s proposal)</option><option value="fixed">are fixed</option></select></label>
-              <label class="field"><span class="lab">Mean \(\tau'\)<button type="button" class="xbtn" data-x="ptau" aria-label="What is τ′?">?</button></span><input id="ptau" type="text" list="ptau-names" value="product" spellcheck="false" autocomplete="off" title="A number, -inf, inf, or min, harmonic, product, sum, quadratic, max"></label>
-              <label class="field"><span class="lab">Weight \(w_A\)<button type="button" class="xbtn" data-x="pw" aria-label="What is w_A?">?</button></span><input id="pw" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+              <label class="field wide"><span class="lab">Method<button type="button" class="xbtn" data-x="method" aria-label="Importance sampling or SMC?">?</button></span><select id="method"><option value="is" selected>Importance sampling</option><option value="smc">SMC (the paper’s method)</option></select></label>
+              <label class="field smc-only" hidden><span class="lab">Toward \(\tau\)<button type="button" class="xbtn" data-x="stau" aria-label="What does SMC aim at?">?</button></span><select id="stau"><option value="min">min</option><option value="harmonic">harmonic</option><option value="product" selected>product</option><option value="sum">sum</option><option value="max">max</option></select></label>
+              <label class="field smc-only" hidden><span class="lab">Resample below<button type="button" class="xbtn" data-x="thr" aria-label="When does SMC resample?">?</button></span><input id="thr" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+              <span class="smc-only" hidden></span>
+              <p class="menu-note smc-only" hidden>SMC draws from the paper’s proposal for its target (the local mean with the same \(\tau\), weights following the prefix).</p>
+              <div class="menu-head in-grid is-only">The proposal: a local ensemble<button type="button" class="xbtn" data-x="proposal" aria-label="How are the completions drawn?">?</button></div>
+              <label class="field wide is-only"><span class="lab">Its weights</span><select id="proposal"><option value="prefix" selected>follow the prefix (the paper’s proposal)</option><option value="fixed">are fixed</option></select></label>
+              <label class="field is-only"><span class="lab">Mean \(\tau'\)<button type="button" class="xbtn" data-x="ptau" aria-label="What is τ′?">?</button></span><input id="ptau" type="text" list="ptau-names" value="product" spellcheck="false" autocomplete="off" title="A number, -inf, inf, or min, harmonic, product, sum, quadratic, max"></label>
+              <label class="field is-only"><span class="lab">Weight \(w_A\)<button type="button" class="xbtn" data-x="pw" aria-label="What is w_A?">?</button></span><input id="pw" type="number" min="0" max="1" step="0.05" value="0.5"></label>
               <datalist id="ptau-names"><option value="min"></option><option value="harmonic"></option><option value="product"></option><option value="sum"></option><option value="quadratic"></option><option value="max"></option></datalist>
               <div class="menu-head in-grid">The draws</div>
               <label class="field"><span class="lab">Samples \(N\)<button type="button" class="xbtn" data-x="N" aria-label="What is N?">?</button></span><input id="n" type="number" min="2" max="200" step="10" value="200"></label>

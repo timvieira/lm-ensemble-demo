@@ -65,6 +65,7 @@ async function init() {
     await math;
     wire();
     syncModel();
+    syncMethod();
     fill(S.presets[0]);
     // Back from signing in with Hugging Face: restore the settings and run, as on the diversity demo.
     const back = await finishSignIn().catch(() => null);
@@ -157,32 +158,46 @@ function readConfig() {
   return { model: pmodel(), fmt: pfmt(), A: $('#pa').value.trim(), B: $('#pb').value.trim(), C: $('#pc').value.trim(),
     N: Math.round(+$('#n').value), maxNewTokens: Math.round(+$('#maxtok').value), backend: pbackend(),
     // The proposal (space/ensemble_lib.py): τ′ as typed and parsed, w_A, how the weights move, T′.
-    pweights: $('#proposal').value, ptauText, ptau: parseTau(ptauText), pw: r2(num('#pw')), Tprime: DEFAULTS.Tprime };
+    pweights: $('#proposal').value, ptauText, ptau: parseTau(ptauText), pw: r2(num('#pw')), Tprime: DEFAULTS.Tprime,
+    // SMC (the paper's Algorithm 1): its target, one of the named means, and its resampling threshold.
+    method: $('#method').value, stau: $('#stau').value, thr: r2(num('#thr')) };
 }
-const bad = (c) => ({ ptau: Number.isNaN(c.ptau), pw: !(c.pw >= 0 && c.pw <= 1) });
+const isSmc = (c) => c.method === 'smc';
+// Show the settings of the chosen method: SMC draws from the paper's proposal for its target, so the proposal's
+// own settings are for importance sampling only.
+function syncMethod() {
+  const smc = $('#method').value === 'smc';
+  document.querySelectorAll('.smc-only').forEach((el) => { el.hidden = !smc; });
+  document.querySelectorAll('.is-only').forEach((el) => { el.hidden = smc; });
+}
+const bad = (c) => isSmc(c) ? { thr: !(c.thr >= 0 && c.thr <= 1) } : { ptau: Number.isNaN(c.ptau), pw: !(c.pw >= 0 && c.pw <= 1) };
 function restore(c) {
   $('#model').value = c.model; syncModel(); $('#fmt').value = c.fmt; fillExamples();
   if (BACKENDS[c.backend]) $('#backend').value = c.backend;
   $('#pa').value = c.A; $('#pb').value = c.B; $('#pc').value = c.C;
   $('#n').value = c.N; $('#maxtok').value = c.maxNewTokens;
   if (c.ptauText != null) { $('#ptau').value = c.ptauText; $('#pw').value = c.pw; $('#proposal').value = c.pweights; }
+  if (c.method) { $('#method').value = c.method; $('#stau').value = c.stau; $('#thr').value = c.thr; syncMethod(); }
   syncGo();
 }
+// The example pairs are cached at the defaults: importance sampling from the default proposal, and SMC toward each
+// named τ at threshold ½ (dpp-lm-demo's pools workflow, --method smc).
+const SMC_THRESHOLD = 0.5;
 function cachedFor(c) {
   const p = S.presets.find((x) => x[c.fmt].A === c.A && x[c.fmt].B === c.B);
-  const same = c.N === DEFAULTS.N && c.maxNewTokens === DEFAULTS.maxNewTokens
-    && c.ptau === DEFAULTS.ptau && c.pw === DEFAULTS.pw && c.Tprime === DEFAULTS.Tprime;
+  const same = c.N === DEFAULTS.N && c.maxNewTokens === DEFAULTS.maxNewTokens && (isSmc(c) ? c.thr === SMC_THRESHOLD
+    : c.ptau === DEFAULTS.ptau && c.pw === DEFAULTS.pw && c.Tprime === DEFAULTS.Tprime);
   return p && same && (!c.C || c.C === p[c.fmt].C) ? p : null;
 }
-const poolKey = (p, c) => `${p.id}.${c.model}.${c.fmt}`;
+const poolKey = (p, c) => `${p.id}.${c.model}.${c.fmt}${isSmc(c) ? `.smc-${c.stau}` : ''}`;
 // The proposal, canonical: how the weights move makes no difference for the product, or for one prompt alone.
 const propKey = (c) => [tauParam(c.ptau), c.pw, c.ptau === 0 || c.pw === 0 || c.pw === 1 ? 'same' : c.pweights, c.Tprime];
-const runKey = (c) => JSON.stringify([c.model, c.fmt, c.A, c.B, c.C, c.N, ...propKey(c), c.maxNewTokens, c.backend]);
+const runKey = (c) => JSON.stringify([c.model, c.fmt, c.A, c.B, c.C, c.N, ...(isSmc(c) ? ['smc', c.stau, c.thr] : propKey(c)), c.maxNewTokens, c.backend]);
 const RUNS = new Map();   // this visit's live runs, by their settings
 function syncGo() {
   const c = readConfig(), b = bad(c);
-  for (const [k, id] of [['ptau', '#ptau'], ['pw', '#pw']]) $(id).setAttribute('aria-invalid', String(b[k]));
-  $('#go').disabled = !(c.A && c.B && !b.ptau && !b.pw && !b.tp);
+  for (const [k, id] of [['ptau', '#ptau'], ['pw', '#pw'], ['thr', '#thr']]) $(id).setAttribute('aria-invalid', String(!!b[k]));
+  $('#go').disabled = !(c.A && c.B && !Object.values(b).some(Boolean));
   $('#adv-sum').textContent = `${MODELS[pmodel()].label} · ${$('#n').value} samples${BACKENDS[pbackend()].short}`;
 }
 async function settingsChanged() {
@@ -209,6 +224,11 @@ async function run() {
   if (p && (S.poolKey === poolKey(p, c) || await load(poolKey(p, c)))) { stageMsg(null); return; }
   if (RUNS.has(runKey(c))) { show(RUNS.get(runKey(c)), runKey(c), 'Your run', BACKENDS[c.backend].drawn); stageMsg(null); return; }
   if (Object.values(bad(c)).some(Boolean)) return;
+  if (isSmc(c) && c.backend === 'space') {
+    stageMsg({ title: 'SMC runs on Modal only, for now.', detail: 'The Hugging Face Space draws with importance sampling. Switch where runs happen to Modal to run SMC.',
+      actions: '<button type="button" class="btn" data-act="use-modal">Run on Modal</button>' });
+    return;
+  }
   const auth = getAuth();
   if (!auth) {
     stageMsg({ title: 'Running new prompts needs a free Hugging Face account.',
@@ -240,6 +260,7 @@ async function run() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
         body: JSON.stringify({ model: c.model, format: c.fmt, prompts: { A: c.A, B: c.B, ...(c.C ? { C: c.C } : {}) },
           n: c.N, proposal: { tau: tauParam(c.ptau), wA: c.pw, weights: c.pweights, Tprime: c.Tprime },
+          ...(isSmc(c) ? { method: 'smc', smc: { tau: c.stau, threshold: c.thr } } : {}),
           max_new_tokens: c.maxNewTokens }),
       });
       out = await r.json().catch(() => null);
@@ -314,7 +335,10 @@ function describeProposal(q) {
 }
 function show(pool, key, how, where) {
   S.pool = pool; S.poolKey = key;
-  S.poolStatus = `${how}: ${pool.N} completions from ${esc(pool.model.split('/').pop())}${pool.standIn ? ' (stand-in, on a CPU)' : `, drawn on ${where}`} from ${describeProposal(proposalOf(pool))}.`;
+  const smc = pool.method === 'smc' ? pool.smc : null, rs = smc ? smc.steps.filter((x) => x.resampled).length : 0;
+  S.poolStatus = `${how}: ${pool.N} ${smc ? 'particles' : 'completions'} from ${esc(pool.model.split('/').pop())}${pool.standIn ? ' (stand-in, on a CPU)' : `, drawn on ${where}`} ${smc
+    ? `by SMC toward the ${tauName(parseTau(smc.tau)) ?? tex(`\\tau = ${smc.tau}`)} (${resampledText(rs)})`
+    : `from ${describeProposal(proposalOf(pool))}`}.`;
   setStatus(S.poolStatus);
   // One group per distinct string; copies share every score.
   const byText = new Map();
@@ -322,6 +346,8 @@ function show(pool, key, how, where) {
   S.groups = [...byText.values()];
   S.open = new Set(); S.showAll = false;
   plot.reset();
+  // An SMC run is shown at its own target first.
+  if (smc && S.score === 'global') { S.u = uOf(parseTau(smc.tau)); $('#tau').value = Math.round(1000 * S.u); }
   update();
 }
 
@@ -335,7 +361,11 @@ function update() {
   document.querySelectorAll('#ticks span').forEach((t) => t.classList.toggle('on', S.score === 'global' && Math.abs(+t.dataset.u - S.u) < 1e-9));
   $('#tau-out').innerHTML = S.score === 'local' ? 'local product' : `${name ?? tex(`\\tau = ${fmt(T, 2)}`)}${name && Number.isFinite(T) ? ` (${tex(`\\tau = ${T}`)})` : ''}`;
   const score = P.samples.map(scoreOf);
-  const logv = P.samples.map((s, i) => score[i] - s.logr);    // importance weights: target / proposal
+  // Importance weights toward the slider's τ: target / proposal. An SMC run's particles carry their own final
+  // weights toward the run's target φ_run; at another τ they are reweighted by φ_τ/φ_run (consistent, not
+  // unbiased; the ESS and "Each %" say how far that can be trusted).
+  const run = P.method === 'smc' ? parseTau(P.smc.tau) : null;
+  const logv = P.samples.map((s, i) => (run === null ? score[i] - s.logr : s.logw + score[i] - logGenMean([s.logpA, s.logpB], run)));
   const sum = summarize(logv);
   const gScore = S.groups.map((g) => score[g.i]);
   // Every distinct completion, ranked by its score under the ensemble. Its probability under the ensemble is
@@ -348,6 +378,7 @@ function update() {
   cards(rank, gProb);
   plot.draw();
   valid.draw(score);
+  particles.draw();
 }
 
 function readouts(score) {
@@ -568,6 +599,79 @@ const plot = {
     this.gDot.selectAll('circle').attr('stroke', (j) => (j === i ? css('--text') : null)).attr('stroke-width', (j) => (j === i ? 1.5 : null));
     document.querySelectorAll('.card').forEach((c) => c.classList.toggle('hl', +c.dataset.i === i));
     valid.highlight(i);
+    particles.highlight(i);
+  },
+};
+
+const resampledText = (n) => (n === 0 ? 'never resampled' : n === 1 ? 'resampled once' : `resampled ${n} times`);
+
+// ---------------------------------------------------------------- the particles (an SMC run)
+// Token steps across, the N particles up and down (one row each). Between two steps a particle's line runs from
+// where its ancestor was to where it is: straight, except at a resampling, where the survivors' copies branch
+// out. A line's darkness is the particle's share of the weight at that step; finished particles are thin and
+// grey. Above: the ESS at each step (resamplings marked in red). Hovering a completion (card, dot or line) traces
+// its ancestry and shows its text growing, token by token.
+const particles = {
+  draw() {
+    const P = S.pool, box = $('#particles');
+    if (!P || P.method !== 'smc') { box.hidden = true; return; }
+    box.hidden = false;
+    const st = P.smc.steps, T = st.length, N = P.N;
+    const el = $('#pview'), W = el.clientWidth || 320, H = el.clientHeight || 240, m = { l: 26, r: 6, t: 8, b: 22 }, eh = 34;
+    const x = d3.scaleLinear().domain([0, T]).range([m.l, W - m.r]);
+    const y = d3.scaleLinear().domain([-0.5, N - 0.5]).range([m.t + eh + 8, H - m.b]);
+    const ye = d3.scaleLinear().domain([0, N]).range([m.t + eh, m.t]);
+    const svg = d3.select(el);
+    svg.selectAll('*').remove();
+    // where each slot came from at each step
+    const from = (k, j) => (k > 0 && st[k - 1].resampled ? st[k - 1].ancestors[j] : j);
+    const ink = css('--ink'), mute = css('--muted');
+    const g = svg.append('g');
+    for (let k = 0; k < T; k++) {
+      const lw = st[k].lw, mx = Math.max(...lw), done = st[k].done;
+      const prevDone = k > 0 ? st[k - 1].done : null;
+      for (let j = 0; j < N; j++) {
+        const j0 = from(k, j), fin = prevDone && prevDone[j0] === '1';
+        const a = fin ? 0.12 : 0.08 + 0.75 * Math.exp(lw[j] - mx);
+        g.append('line').attr('x1', x(k)).attr('y1', y(j0)).attr('x2', x(k + 1)).attr('y2', y(j))
+          .attr('stroke', fin ? mute : ink).attr('stroke-opacity', a).attr('stroke-width', fin ? 0.5 : 0.9);
+      }
+    }
+    // resamplings and the ESS above
+    st.forEach((s_, k) => { if (s_.resampled) svg.append('line').attr('x1', x(k + 1)).attr('x2', x(k + 1)).attr('y1', m.t).attr('y2', H - m.b).attr('stroke', css('--accent')).attr('stroke-opacity', 0.35).attr('stroke-dasharray', '2 3'); });
+    svg.append('path').attr('d', d3.line().x((_, k) => x(k + 1)).y((s_) => ye(s_.ess))(st)).attr('fill', 'none').attr('stroke', css('--accent')).attr('stroke-width', 1.4);
+    svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', ye(P.smc.threshold * N)).attr('y2', ye(P.smc.threshold * N)).attr('stroke', mute).attr('stroke-dasharray', '3 3');
+    svg.append('text').attr('class', 'axis-lab').attr('x', m.l - 4).attr('y', ye(N / 2) + 4).attr('text-anchor', 'end').text('ESS');
+    svg.append('text').attr('class', 'axis-lab').attr('x', (m.l + W - m.r) / 2).attr('y', H - 4).attr('text-anchor', 'middle').text('token step →');
+    this.path = svg.append('path').attr('fill', 'none').attr('stroke', css('--accent')).attr('stroke-width', 2);
+    Object.assign(this, { x, y, from, T, st });
+    const rs = st.filter((s_) => s_.resampled).length, dist = S.groups.length;
+    $('#pv-sub').innerHTML = `${N} particles, ${T} steps; ${resampledText(rs)} (resampling when the ESS falls below ${fmt(100 * P.smc.threshold, 0)}% of ${N}); ${dist} distinct completions at the end.${
+      Math.abs(tau() - parseTau(P.smc.tau)) > 1e-9 && S.score === 'global' ? ` The slider is away from the run's target, so the ranking reweights the run; ↑ runs SMC toward the slider's τ.` : ''}`;
+    // hovering a line picks its particle
+    svg.on('pointermove', (ev) => {
+      const [px, py] = d3.pointer(ev, el);
+      const k = Math.max(0, Math.min(T - 1, Math.floor(x.invert(px))));
+      let j = Math.round(y.invert(py));
+      if (j < 0 || j >= N) return;
+      for (let t = k + 1; t < T; t++) { if (st[t - 1].resampled) { const nxt = st[t - 1].ancestors.indexOf(j); if (nxt < 0) { j = -1; break; } j = nxt; } }
+      plot.highlight(j);
+    }).on('pointerleave', () => plot.highlight(-1));
+    this.highlight(S.hover);
+  },
+  highlight(i) {
+    if (!this.path) return;
+    const P = S.pool;
+    if (!P || P.method !== 'smc' || i < 0) { this.path.attr('d', null); $('#pv-text').innerHTML = ''; return; }
+    // the ancestry of final particle i: its row at each step, back to the start
+    const rows = new Array(this.T);
+    let j = i;
+    for (let k = this.T - 1; k >= 0; k--) { rows[k] = j; j = this.from(k, j); }
+    const pts = [[this.x(0), this.y(j)], ...rows.map((r, k) => [this.x(k + 1), this.y(r)])];
+    this.path.attr('d', d3.line()(pts));
+    const s_ = P.samples[i], toks = s_.tokens ?? [];
+    // its tokens, with a mark after each step where the run resampled (and this particle's line was copied)
+    $('#pv-text').innerHTML = toks.map((t, k) => `<span class="tok">${esc(t)}</span>${this.st[k]?.resampled ? '<span class="rs" title="resampled here">↻</span>' : ''}`).join('') || shown(s_);
   },
 };
 
@@ -608,22 +712,41 @@ const valid = {
 };
 
 // ---------------------------------------------------------------- controls
+// With an SMC run on an example pair, moving the slider to another named τ loads that τ's cached run (no GPU).
+function followSmc() {
+  const c = readConfig(), p = cachedFor(c);
+  if (!isSmc(c) || S.score !== 'global' || !p) return false;
+  const name = tauName(tau());
+  if (!name || name === c.stau || ![...$('#stau').options].some((o) => o.value === name)) return false;
+  const was = c.stau, u = S.u;
+  $('#stau').value = name;
+  load(poolKey(p, readConfig())).then((ok) => {
+    if (ok) { stageMsg(null); return; }
+    $('#stau').value = was;          // no cached run toward that τ: stay with this run, reweighted
+    S.u = u;
+    update();
+  });
+  return true;
+}
+
 function wire() {
   const ticks = $('#ticks');
   ticks.innerHTML = NAMED.filter((t) => t.name !== 'quadratic').map((t) => `<span style="--u:${uOf(t.tau)}" data-u="${uOf(t.tau)}">${t.name}</span>`).join('');
-  ticks.querySelectorAll('span').forEach((s) => (s.onclick = () => { S.u = +s.dataset.u; $('#tau').value = Math.round(1000 * S.u); update(); }));
+  ticks.querySelectorAll('span').forEach((s) => (s.onclick = () => { S.u = +s.dataset.u; $('#tau').value = Math.round(1000 * S.u); if (!followSmc()) update(); }));
   let raf = 0;
   $('#tau').oninput = (e) => {
     let u = +e.target.value / 1000;
     for (const t of NAMED) { const v = uOf(t.tau); if (Math.abs(u - v) < 0.012) u = v; }   // snap to the named means
     S.u = u;
-    cancelAnimationFrame(raf); raf = requestAnimationFrame(update);
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (!followSmc()) update(); });
   };
   $('#fmt').onchange = setFormat;
   $('#model').onchange = () => { syncModel(); settingsChanged(); };
   $('#backend').onchange = () => settingsChanged();
   $('#proposal').onchange = () => settingsChanged();
-  ['#pa', '#pb', '#pc', '#n', '#maxtok', '#ptau', '#pw'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(S.ct); S.ct = setTimeout(settingsChanged, 250); }));
+  $('#method').onchange = () => { syncMethod(); settingsChanged(); };
+  $('#stau').onchange = () => settingsChanged();
+  ['#pa', '#pb', '#pc', '#n', '#maxtok', '#ptau', '#pw', '#thr'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(S.ct); S.ct = setTimeout(settingsChanged, 250); }));
   ['#pa', '#pb'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } }));
   $('#go').onclick = run;
   document.addEventListener('click', (e) => { for (const id of ['#exmenu', '#adv', '#viewmenu']) { const m = $(id); if (m.open && !e.composedPath().includes(m) && !e.target.closest('.xpop')) m.open = false; } });
@@ -635,7 +758,7 @@ function wire() {
   }));
   let rt = 0;
   // The frame follows the window and, on wide screens, the panels around it.
-  const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (S.pool) { plot.reframe(); plot.draw(); valid.draw(S.scoreArr); } }, 150); });
+  const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (S.pool) { plot.reframe(); plot.draw(); valid.draw(S.scoreArr); particles.draw(); } }, 150); });
   ['#plot', '.dock', '#bar', '.rail'].forEach((s) => ro.observe($(s)));
 }
 
@@ -704,6 +827,26 @@ const ENSEMBLE_EXPLAIN = {
       <p>Same weights, two different distributions: a chat model continuing bare text often writes as if in a worksheet or a forum; asked in its template, it answers. In both, the scores are exact probabilities of the same reply under each prompt.</p>`,
   },
   N: { title: 'Samples $N$', body: `<p>How many completions are drawn. The ranking and every readout are computed from these N; more completions represent the ensemble better.</p>` },
+  method: {
+    title: 'Importance sampling or SMC',
+    body: `<p><b>Importance sampling</b> draws every completion independently from the proposal, then weights each by $\\varphi_\\tau(y)/r(y)$. One pool serves every $\\tau$: the slider only reweights it.</p>
+      <p><b>SMC</b> (sequential Monte Carlo, the paper's method, §5.3) draws the completions together, as <i>particles</i>, one token at a time toward one target $\\tau$. Each carries a weight; when the weights become too uneven (the effective sample size falls below a threshold), the particles are <i>resampled</i>: the ones the target likes are copied, the others dropped, and every weight is reset to the average. Far more of the final particles count, at the cost of some copies; the estimate of $\\log Z$ is still unbiased in $Z$.</p>
+      <p>An SMC run aims at one $\\tau$. For the example pairs, a run toward each named $\\tau$ is ready, and the slider loads it. Elsewhere the slider reweights the run, and <b>Uses n of N</b> says how far that holds.</p>`,
+  },
+  stau: {
+    title: 'What SMC aims at',
+    body: `<p>The target of the run: which generalised mean of the two prompts the particles are steered toward, and resampled for. SMC draws from the paper's proposal for that target: the local mean with the same $\\tau$, weights following the prefix.</p>`,
+  },
+  thr: {
+    title: 'When SMC resamples',
+    body: `<p>After each token, SMC computes the effective sample size (ESS) of the particles' weights. When it falls below this fraction of $N$, it resamples. $0$ never resamples (plain importance sampling); $1$ resamples at every step. The paper's runs and the example pairs use $\\tfrac12$.</p>`,
+  },
+  particles: {
+    title: 'The particles',
+    body: `<p>Each line is a particle, one row each, from the first token (left) to the last. Between two steps a line runs from where its ancestor was to where it is now: at a <b>resampling</b> (red dashes) the copies of the particles the target likes branch out, and the others end. A line is darker the more weight its particle carries at that step; finished particles are thin and grey.</p>
+      <p>The red curve above is the effective sample size at each step, with the threshold dashed: it falls as the weights spread, and jumps back up after each resampling.</p>
+      <p>Hover a completion, here, in the list or in the plot, to trace its ancestry and see its text grow token by token; ↻ marks where the run resampled.</p>`,
+  },
   pctErr: {
     title: 'How uncertain each % is',
     body: `<p>Every “ensemble %” is a completion's score divided by the same estimate $\\hat Z$ of the ensemble's normaliser. The completion's score is exact; $\\hat Z$ is an average of importance weights, and its relative standard error is about
