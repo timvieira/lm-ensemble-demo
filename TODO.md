@@ -130,8 +130,23 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
   SMC run toward the product, reweighted, beats the page's default pool 3 times over at min and harmonic and
   doubles it at the product, and is about equal at sum and max (21 vs 25): the balanced cached pool. Runs toward
   min or harmonic reweight well to each other but not to sum and max.
-- Next: the particle view and the comparison (IS vs SMC at the same τ), then cached SMC runs for the examples.
-  Open (Tim): whether the example pools become SMC runs toward the product (better at every τ but sum and max).
+- Done (1–2 Dec): SMC on the page. Settings: Method (importance sampling or SMC), SMC's target (a named τ) and
+  resampling threshold (½); SMC draws from the paper's proposal for its target; runs on Modal only (the Space draws
+  IS and says so). Cached SMC runs for every example pair, model and format at each named τ
+  (data/<pair>.<model>.<format>.smc-<τ>.json, 75 runs); with SMC on, the slider loads the cached run at a named τ
+  and reweights the run elsewhere. The particle view (rail): particles across token steps, branching at resampling,
+  shaded by weight, ESS above; hovering a completion traces its ancestry and shows its tokens.
+- Done (2 Dec, Tim): no empty completions. The empty completion was the model's own probability of a line break
+  right after the prompt (Qwen3 14B, 0.15–0.5%; dpp-lm-demo's newline_check computes it independently and matches
+  the pools), lumped into one outcome by the line-ending rule, so it ranked high (8th on physicist × author, 1st on
+  scientist × musician). Now ending is not allowed while the text is only whitespace, and each prompt's next-token
+  distribution is renormalised over the continuing tokens (exact; the toy reference follows). All 90 cached pools
+  redrawn under it (no empty completion in any).
+- Next (Tim, 2 Dec): the particles in the (log p⃗_A(prefix), log p⃗_B(prefix)) plane, the main plot's axes: each
+  particle a path from (0, 0) token by token, the "shells" (the cloud's outline at each step), SMC's resampling
+  pulling the shell back toward where the target likes it; a step slider or play. Records already carry the
+  paths (samples[].path; for SMC, steps[].la and .lb, dead particles included).
+- Open (Tim): whether the example pools become SMC runs toward the product (better at every τ but sum and max).
 
 ## Later
 
