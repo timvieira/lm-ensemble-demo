@@ -81,6 +81,21 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
   reserved or used, and a tighter estimate (a run that outlasts its reservation is cut off).
 - **Whether the GPU code moves here** (see Notes: where it lives now).
 
+## Next: SMC as a method (Tim, 1 Dec; plan, not built)
+
+- As in the paper: SMC as a second way to draw (method: importance sampling or SMC), with its particles shown evolving
+  (threads over token steps, branching at resampling, ESS over the steps) and compared with an importance-sampling
+  pool at the same τ (ESS, distinct completions, log Ẑ ± its uncertainty, ρ with the explicit prompt, the ranked
+  lists).
+- Budget: SMC's target τ is part of the run (upper panel); moving the slider never starts a redraw, it says that
+  another τ needs ↑. Precompute the example pairs at the named τ; serve identical runs from a shared cache; show a
+  run's GPU cost before it starts; the existing daily and monthly limits stay.
+- Decided (Tim, 1 Dec): runs default to Qwen3 14B, not GPT-2 ("a better language model"), even though it costs
+  about three times as much per GPU second (L40S vs T4).
+- First step: the sampler (resampling in the lockstep batch, systematic or residual resampling, ancestry recorded),
+  then a measurement on Qwen3 14B: distinct completions and ESS for an importance-sampling pool vs SMC at each named
+  τ, with the 5 × 5 table of run target × reweighted target (for the idea under Later), a few seeds.
+
 ## Later
 
 - **SMC's output as a reusable proposal (idea, 1 Dec; consider later).** Run SMC once toward a fixed run target
