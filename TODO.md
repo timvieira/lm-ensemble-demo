@@ -81,6 +81,15 @@ lab/ensemble.* is now index.html and js/, data/ensemble/ is now data/; modal/ an
   reserved or used, and a tighter estimate (a run that outlasts its reservation is cut off).
 - **Whether the GPU code moves here** (see Notes: where it lives now).
 
+## Later
+
+- **SMC's output as a reusable proposal (idea, 1 Dec; consider later).** Run SMC once toward a fixed run target
+  (e.g. the product); its weighted particles approximate Φ_run, so reweighting each by φ_τ/φ_run (times its SMC
+  weight) estimates any other τ from the same pool: consistent, not unbiased, and the slider stays free. Better
+  than the local proposals near the run's target (min and harmonic stay near 33 of 200 with them); worse far from
+  it, since resampling copies a few particles (fewer distinct completions). Measure first: scripts/proposal-check.py
+  with SMC, then one pool on Modal.
+
 ## Untested
 
 - A run of the new proposals from the page itself, signed in. The Space's API was checked with the page's own client
