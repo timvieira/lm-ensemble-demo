@@ -111,15 +111,23 @@ def reference(prop):
         pb = softmax(MODEL.logits_for(PROMPTS["pb"] + x))
         loc = softmax(np.log(pa) + np.log(pb))
         e = MASKS["line" if not x else ending_kind(TOK.decode(x))]
+        # No empty completion: while the text so far is only whitespace, ending is not allowed, and each
+        # distribution is renormalised over the continuing tokens.
+        blocked = not TOK.decode(x).strip()
+        if blocked:
+            pa, pb, loc = (np.where(e, 0.0, d) / d[~e].sum() for d in (pa, pb, loc))
         if prop["weights"] == "prefix":
             a, b = pre[0] * np.r_[pa, pa[e].sum()], pre[1] * np.r_[pb, pb[e].sum()]
         else:
             a, b = np.r_[pa, pa[e].sum()], np.r_[pb, pb[e].sum()]
         s = gm(a, b, prop["tau"], prop["wA"])
         s[:V][e] = 0.0
+        if blocked:
+            s[V] = 0.0
         q = s ** (1 / prop["Tprime"])
         q = q / q.sum()
-        out[tuple(x)] = (pre[0] * pa[e].sum(), pre[1] * pb[e].sum(), pre[2] * q[V], pre[3] * loc[e].sum())
+        if not blocked:
+            out[tuple(x)] = (pre[0] * pa[e].sum(), pre[1] * pb[e].sum(), pre[2] * q[V], pre[3] * loc[e].sum())
         for v in np.flatnonzero(~e):
             nxt = (pre[0] * pa[v], pre[1] * pb[v], pre[2] * q[v], pre[3] * loc[v])
             if HAS_NL[v]:                                   # ".\n": the completion ends at the line break
