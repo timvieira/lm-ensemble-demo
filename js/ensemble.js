@@ -612,10 +612,21 @@ const resampledText = (n) => (n === 0 ? 'never resampled' : n === 1 ? 'resampled
 // grey. Above: the ESS at each step (resamplings marked in red). Hovering a completion (card, dot or line) traces
 // its ancestry and shows its text growing, token by token.
 const particles = {
+  mode: 'plane',
+  // The view: "plane" (any pool: the particles' paths in the main plot's plane) or "threads" (SMC runs).
   draw() {
     const P = S.pool, box = $('#particles');
-    if (!P || P.method !== 'smc') { box.hidden = true; return; }
+    if (!P || !(P.method === 'smc' || P.samples[0]?.path)) { box.hidden = true; return; }
     box.hidden = false;
+    const smc = P.method === 'smc';
+    document.querySelector('[data-pv="threads"]').disabled = !smc;
+    if (!smc) this.mode = 'plane';
+    document.querySelectorAll('[data-pv]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pv === this.mode)));
+    $('#pv-steps').hidden = this.mode !== 'plane';
+    if (this.mode === 'plane') this.plane(); else this.threads();
+  },
+  threads() {
+    const P = S.pool;
     const st = P.smc.steps, T = st.length, N = P.N;
     const el = $('#pview'), W = el.clientWidth || 320, H = el.clientHeight || 240, m = { l: 26, r: 6, t: 8, b: 22 }, eh = 34;
     const x = d3.scaleLinear().domain([0, T]).range([m.l, W - m.r]);
@@ -660,6 +671,7 @@ const particles = {
     this.highlight(S.hover);
   },
   highlight(i) {
+    if (this.mode === 'plane') return this.highlightPlane(i);
     if (!this.path) return;
     const P = S.pool;
     if (!P || P.method !== 'smc' || i < 0) { this.path.attr('d', null); $('#pv-text').innerHTML = ''; return; }
@@ -674,6 +686,121 @@ const particles = {
     $('#pv-text').innerHTML = toks.map((t, k) => `<span class="tok">${esc(t)}</span>${this.st[k]?.resampled ? '<span class="rs" title="resampled here">↻</span>' : ''}`).join('') || shown(s_);
   },
 };
+
+// The particles in the plane of the main plot: (log p⃗_A(prefix), log p⃗_B(prefix)), from (0, 0) (the empty prefix)
+// token by token; a completion's last point includes its ending, so it lands on its dot in the main plot.
+// Positions per step k = 0…T (k = 0: the start), the slot each came from, and which are still being generated.
+function particleData(P) {
+  if (P._pd) return P._pd;
+  const N = P.N, pos = [], alive = [], w = [];
+  let from, resampledAfter = [];
+  if (P.method === 'smc') {
+    const st = P.smc.steps, T = st.length;
+    pos.push(Array.from({ length: N }, () => [0, 0]));
+    alive.push(new Array(N).fill(true));
+    w.push(null);
+    st.forEach((s_) => {
+      pos.push(s_.la.map((a, j) => [a, s_.lb[j]]));
+      alive.push([...s_.done].map((d) => d === '0'));
+      const mx = Math.max(...s_.lw);
+      w.push(s_.lw.map((v) => Math.exp(v - mx)));
+      resampledAfter.push(s_.resampled);
+    });
+    // the slot that particle j at step k came from at step k − 1 (at a resampling, its ancestor)
+    from = (k, j) => (k > 1 && st[k - 2].resampled ? st[k - 2].ancestors[j] : j);
+    P._pd = { N, T, pos, alive, w, from, resampledAfter };
+  } else {
+    const T = Math.max(...P.samples.map((s_) => s_.nTokens)) + 1;
+    for (let k = 0; k <= T; k++) {
+      pos.push(P.samples.map((s_) => (k === 0 ? [0, 0] : k <= s_.nTokens ? s_.path[k - 1] : [s_.logpA, s_.logpB])));
+      alive.push(P.samples.map((s_) => k <= s_.nTokens));   // still being generated (its end comes after)
+      w.push(null);
+    }
+    P._pd = { N, T, pos, alive, w, from: (k, j) => j, resampledAfter: new Array(T).fill(false) };
+  }
+  return P._pd;
+}
+
+Object.assign(particles, {
+  plane() {
+    const P = S.pool, d = particleData(P), { N, T, pos, alive, w, from } = d;
+    const el = $('#pview'), W = el.clientWidth || 320, H = el.clientHeight || 300, m = { l: 34, r: 8, t: 8, b: 26 };
+    const all = pos.flat();
+    const ext = (i) => { const v = all.map((q) => q[i]); const lo = d3.min(v), hi = Math.max(0, d3.max(v)), p = 0.04 * (hi - lo || 1); return [lo - p, hi + p]; };
+    const x = d3.scaleLinear().domain(ext(0)).range([m.l, W - m.r]), y = d3.scaleLinear().domain(ext(1)).range([H - m.b, m.t]);
+    const svg = d3.select(el);
+    svg.selectAll('*').remove();
+    const ink = css('--ink'), mute = css('--muted'), acc = css('--accent');
+    // the target's level lines in this plane: SMC's weights follow the target's mean of the prefix probabilities
+    const target = P.method === 'smc' ? parseTau(P.smc.tau) : tau(), n = 90, [a0, a1] = x.domain(), [b0, b1] = y.domain();
+    const vals = new Float64Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) vals[j * n + i] = logGenMean([a0 + ((i + 0.5) / n) * (a1 - a0), b1 - ((j + 0.5) / n) * (b1 - b0)], target);
+    const vlo = d3.min(vals), vhi = d3.max(vals);
+    const proj = d3.geoTransform({ point(px, py) { this.stream.point(m.l + (px / n) * (W - m.r - m.l), m.t + (py / n) * (H - m.b - m.t)); } });
+    const cpath = d3.geoPath(proj), cont = d3.contours().size([n, n]);
+    d3.range(1, 9).map((k) => vlo + (k / 9) * (vhi - vlo)).forEach((lv) => svg.append('path').attr('d', cpath(cont.contour(vals, lv)))
+      .attr('fill', 'none').attr('stroke', css('--text-2')).attr('stroke-opacity', 0.18));
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(4).tickSize(3));
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(3));
+    svg.append('text').attr('class', 'axis-lab').attr('x', (m.l + W - m.r) / 2).attr('y', H - 2).attr('text-anchor', 'middle').text('log p(prefix | A)');
+    svg.append('text').attr('class', 'axis-lab').attr('transform', `translate(10,${(m.t + H - m.b) / 2}) rotate(-90)`).attr('text-anchor', 'middle').text('log p(prefix | B)');
+    this.gTrail = svg.append('g'); this.gShell = svg.append('g'); this.gNow = svg.append('g');
+    this.path = svg.append('path').attr('fill', 'none').attr('stroke', acc).attr('stroke-width', 2);
+    Object.assign(this, { x, y, d, svgP: svg });
+    const k = Math.min(T, this.k ?? T);
+    $('#pv-step').max = T; $('#pv-step').value = k;
+    this.stepTo(k);
+    $('#pv-sub').innerHTML = P.method === 'smc'
+      ? `${N} particles, ${T} steps; ${resampledText(P.smc.steps.filter((s_) => s_.resampled).length)}. Each starts at (0, 0) and moves with every token; the grey lines are the target's level lines.`
+      : `${N} completions drawn independently (importance sampling), ${T} steps. Each starts at (0, 0) and moves with every token.`;
+    svg.on('pointermove', (ev) => {
+      const [px, py] = d3.pointer(ev, el), kk = this.k;
+      let best = -1, bd = 100;
+      pos[kk].forEach(([a, b], j) => { const dd = (x(a) - px) ** 2 + (y(b) - py) ** 2; if (dd < bd) { bd = dd; best = j; } });
+      if (best < 0) return;
+      // follow the slot forward to the end: through later resamplings, the copies of it
+      let j = best;
+      for (let t = kk + 1; t <= T && j >= 0; t++) { if (d.resampledAfter[t - 2]) { const nx = []; for (let q = 0; q < N; q++) if (from(t, q) === j) nx.push(q); j = nx.length ? nx[0] : -1; } }
+      plot.highlight(j);
+    }).on('pointerleave', () => plot.highlight(-1));
+  },
+  // Draw the trails up to step k, every shell up to it (the current one in red), and the particles at step k.
+  stepTo(k) {
+    const { x, y, d } = this, { N, pos, alive, w, from } = d;
+    this.k = k;
+    $('#pv-k').textContent = `step ${k} of ${d.T}${d.resampledAfter[k - 1] ? ' · resampled here' : ''}`;
+    const ink = css('--ink'), mute = css('--muted'), acc = css('--accent');
+    this.gTrail.selectAll('*').remove(); this.gShell.selectAll('*').remove(); this.gNow.selectAll('*').remove();
+    for (let t = 1; t <= k; t++) for (let j = 0; j < N; j++) {
+      const p0 = pos[t - 1][from(t, j)], p1 = pos[t][j];
+      if (p0[0] === p1[0] && p0[1] === p1[1]) continue;
+      this.gTrail.append('line').attr('x1', x(p0[0])).attr('y1', y(p0[1])).attr('x2', x(p1[0])).attr('y2', y(p1[1]))
+        .attr('stroke', ink).attr('stroke-opacity', 0.07);
+    }
+    for (let t = 1; t <= k; t++) {
+      const pts = pos[t].filter((_, j) => alive[t][j]).map(([a, b]) => [x(a), y(b)]);
+      const hull = pts.length >= 3 ? d3.polygonHull(pts) : null;
+      if (hull) this.gShell.append('path').attr('d', `M${hull.join('L')}Z`).attr('fill', t === k ? acc : 'none').attr('fill-opacity', t === k ? 0.06 : 0)
+        .attr('stroke', t === k ? acc : ink).attr('stroke-opacity', t === k ? 0.9 : 0.22).attr('stroke-width', t === k ? 1.4 : 0.8);
+    }
+    pos[k].forEach(([a, b], j) => {
+      const on = alive[k][j], r = w[k] ? 1 + 3 * Math.sqrt(w[k][j]) : 1.8;
+      this.gNow.append('circle').attr('cx', x(a)).attr('cy', y(b)).attr('r', on ? r : 1.2).attr('fill', on ? ink : mute).attr('fill-opacity', on ? 0.75 : 0.45);
+    });
+    this.highlightPlane(S.hover);
+  },
+  highlightPlane(i) {
+    if (!this.path || !this.d) return;
+    if (i < 0 || !S.pool) { this.path.attr('d', null); $('#pv-text').innerHTML = ''; return; }
+    const { T, pos, from } = this.d;
+    const rows = new Array(T + 1);
+    let j = i;
+    for (let k = T; k >= 0; k--) { rows[k] = j; if (k > 0) j = from(k, j); }
+    this.path.attr('d', d3.line()(rows.slice(0, (this.k ?? T) + 1).map((r, k) => [this.x(pos[k][r][0]), this.y(pos[k][r][1])])));
+    const s_ = S.pool.samples[i], toks = s_.tokens;
+    $('#pv-text').innerHTML = toks ? toks.map((t, k) => `<span class="tok">${esc(t)}</span>${this.d.resampledAfter[k] ? '<span class="rs" title="resampled here">↻</span>' : ''}`).join('') : shown(s_);
+  },
+});
 
 function tip(i, ev) {
   const el = $('#tip');
@@ -745,6 +872,17 @@ function wire() {
   $('#backend').onchange = () => settingsChanged();
   $('#proposal').onchange = () => settingsChanged();
   $('#method').onchange = () => { syncMethod(); settingsChanged(); };
+  document.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => { particles.mode = b.dataset.pv; particles.draw(); }));
+  $('#pv-step').oninput = (e) => { clearInterval(particles.timer); $('#pv-play').textContent = '▶'; particles.stepTo(+e.target.value); };
+  $('#pv-play').onclick = () => {
+    if (particles.timer) { clearInterval(particles.timer); particles.timer = null; $('#pv-play').textContent = '▶'; return; }
+    let k = particles.k >= particles.d.T ? 0 : particles.k;
+    $('#pv-play').textContent = '❚❚';
+    particles.timer = setInterval(() => {
+      particles.stepTo(k); $('#pv-step').value = k;
+      if (++k > particles.d.T) { clearInterval(particles.timer); particles.timer = null; $('#pv-play').textContent = '▶'; }
+    }, 280);
+  };
   $('#stau').onchange = () => settingsChanged();
   ['#pa', '#pb', '#pc', '#n', '#maxtok', '#ptau', '#pw', '#thr'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(S.ct); S.ct = setTimeout(settingsChanged, 250); }));
   ['#pa', '#pb'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } }));
