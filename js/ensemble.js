@@ -619,10 +619,14 @@ const particles = {
     if (!P || !(P.method === 'smc' || P.samples[0]?.path)) { box.hidden = true; return; }
     box.hidden = false;
     const smc = P.method === 'smc';
-    document.querySelector('[data-pv="threads"]').disabled = !smc;
-    if (!smc) this.mode = 'plane';
     document.querySelectorAll('[data-pv]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pv === this.mode)));
     $('#pv-steps').hidden = this.mode !== 'plane'; $('.pv-follow').hidden = this.mode !== 'plane';
+    // Threads show how an SMC run resamples; importance sampling's draws are independent, with nothing to show
+    // there, so the panel says so and offers an SMC run instead.
+    const noThreads = this.mode === 'threads' && !smc;
+    $('#pview').style.display = noThreads ? 'none' : '';
+    $('#pv-none').hidden = !noThreads;
+    if (noThreads) { $('#pv-sub').innerHTML = ''; $('#pv-text').innerHTML = ''; return; }
     if (this.mode === 'plane') this.plane(); else this.threads();
   },
   threads() {
@@ -894,6 +898,13 @@ function wire() {
   $('#proposal').onchange = () => settingsChanged();
   $('#method').onchange = () => { syncMethod(); settingsChanged(); };
   document.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => { particles.mode = b.dataset.pv; particles.draw(); }));
+  $('#pv-to-smc').onclick = () => {
+    const name = tauName(tau());
+    $('#method').value = 'smc';
+    $('#stau').value = [...$('#stau').options].some((o) => o.value === name) ? name : 'product';
+    syncMethod();
+    settingsChanged();
+  };
   $('#pv-follow').onchange = (e) => { particles.follow = e.target.checked; particles.stepTo(particles.k); };
   $('#pv-step').oninput = (e) => { clearInterval(particles.timer); $('#pv-play').textContent = '▶'; particles.stepTo(+e.target.value); };
   $('#pv-play').onclick = () => {
