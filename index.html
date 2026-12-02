@@ -173,7 +173,7 @@
   .empty-txt { color: var(--muted); font-size: 15px; }
   #valid { width: 100%; height: 180px; display: block; margin-top: 4px; }
   #pview { width: 100%; height: 300px; display: block; margin-top: 4px; touch-action: none; }
-  .pv-ctl { margin: 2px 0 4px; }
+  .pv-ctl { margin: 2px 0 4px; display: flex; flex-wrap: wrap; gap: 6px; }
   .pv-steps { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .pv-steps input { flex: 1; accent-color: var(--ink); }
   .pv-steps output { font: 12px var(--mono); color: var(--text-2); min-width: 9em; }
@@ -263,7 +263,8 @@
     <button type="button" class="btn more" id="more" hidden></button>
     <section id="particles" hidden>
       <h2 style="margin-top:18px">The particles<button type="button" class="xbtn" data-x="particles" aria-label="How to read the particles">?</button></h2>
-      <div class="pv-ctl"><span class="pick" role="group" aria-label="The view"><button data-pv="plane" aria-pressed="true">Plane</button><button data-pv="threads" aria-pressed="false">Threads</button></span></div>
+      <div class="pv-ctl"><span class="pick" role="group" aria-label="The view"><button data-pv="plane" aria-pressed="true">Plane</button><button data-pv="threads" aria-pressed="false">Threads</button></span>
+        <span class="pick" id="pv-axes" role="group" aria-label="Axes"><button data-pv-axes="turned" aria-pressed="true">Agreement, A − B</button><button data-pv-axes="ab" aria-pressed="false">A vs B</button></span></div>
       <p class="sub" id="pv-sub"></p>
       <svg id="pview" aria-label="The particles: their paths token by token"></svg>
       <div class="pv-none" id="pv-none" hidden><p>Threads show how an <b>SMC</b> run resamples: its particles branching where copies replace the ones the target dislikes. These completions were drawn by importance sampling, independently, so there is nothing to branch.</p><button type="button" class="btn" id="pv-to-smc">Show an SMC run</button></div>
