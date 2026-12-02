@@ -180,7 +180,6 @@
   .pv-play { padding: 2px 10px; font-size: 12px; }
   .pv-none { font-size: 13px; color: var(--text-2); padding: 8px 0 12px; }
   .pv-none p { margin: 0 0 8px; }
-  .pv-follow { display: inline-flex; gap: 6px; align-items: center; margin-top: 4px; font-size: 12px; color: var(--text-2); }
   .pv-text { min-height: 2.6em; font: 15px/1.35 var(--serif); color: var(--text); }
   .pv-text .tok { border-bottom: 1px solid var(--border); }
   .pv-text .rs { color: var(--accent); font: 600 11px var(--sans); vertical-align: super; }
@@ -269,7 +268,6 @@
       <svg id="pview" aria-label="The particles: their paths token by token"></svg>
       <div class="pv-none" id="pv-none" hidden><p>Threads show how an <b>SMC</b> run resamples: its particles branching where copies replace the ones the target dislikes. These completions were drawn by importance sampling, independently, so there is nothing to branch.</p><button type="button" class="btn" id="pv-to-smc">Show an SMC run</button></div>
       <div class="pv-steps" id="pv-steps"><button type="button" class="btn pv-play" id="pv-play" aria-label="Play">▶</button><input id="pv-step" type="range" min="0" max="32" step="1" value="32" aria-label="Step"><output id="pv-k"></output></div>
-      <label class="toggle pv-follow"><input type="checkbox" id="pv-follow" checked><span>Follow the step (frame this step's particles)</span></label>
       <p class="sub pv-text" id="pv-text"></p>
     </section>
     <h2 style="margin-top:18px">Against the “A and B” prompt<button type="button" class="xbtn" data-x="valid" aria-label="What does this check?">?</button></h2>

@@ -620,7 +620,7 @@ const particles = {
     box.hidden = false;
     const smc = P.method === 'smc';
     document.querySelectorAll('[data-pv]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pv === this.mode)));
-    $('#pv-steps').hidden = this.mode !== 'plane'; $('.pv-follow').hidden = this.mode !== 'plane'; $('#pv-axes').hidden = this.mode !== 'plane';
+    $('#pv-steps').hidden = this.mode !== 'plane'; $('#pv-axes').hidden = this.mode !== 'plane';
     // Threads show how an SMC run resamples; importance sampling's draws are independent, with nothing to show
     // there, so the panel says so and offers an SMC run instead.
     const noThreads = this.mode === 'threads' && !smc;
@@ -732,6 +732,24 @@ function particleData(P) {
 const turn = ([a, b]) => [(a + b) / 2, a - b];
 const unturn = (u, v) => [u + v / 2, u - v / 2];
 
+// The frame of the particle plane, fixed for a whole run (Tim: figured out ahead of time, not meandering): it
+// covers 98% of the particles' positions over every step (the 1st to 99th percentile, so a few long completions do
+// not squash the rest; those few are clipped at the edge), with the empty prefix at (0, 0) always in it. Turned:
+// the disagreement axis symmetric about 0; A vs B: square in log units, so the diagonal is at 45°.
+function frameOf(uv, alive, axes) {
+  const us = [], vs = [];
+  uv.forEach((row, t) => row.forEach((q, j) => { if (t === 0 || alive[t][j] || (t > 0 && alive[t - 1][j])) { us.push(q[0]); vs.push(q[1]); } }));
+  us.sort((a, b) => a - b); vs.sort((a, b) => a - b);
+  const q = (a, f) => a[Math.min(a.length - 1, Math.max(0, Math.floor(f * (a.length - 1))))];
+  const pad = (lo, hi) => { const p = 0.06 * (hi - lo || 1); return [lo - p, hi + p]; };
+  if (axes === 'turned') {
+    const v = Math.max(Math.abs(q(vs, 0.01)), Math.abs(q(vs, 0.99)), 1);
+    return [pad(Math.min(q(us, 0.01), 0), 0), pad(-v, v)];
+  }
+  const lo = Math.min(q(us, 0.01), q(vs, 0.01), 0);
+  return [pad(lo, 0), pad(lo, 0)];
+}
+
 // The two ways to lay out the plane: "turned" (agreement across, A − B up) or "ab" (log p⃗_A across, log p⃗_B up,
 // the main plot's axes). to(): a point's position; from(): back to (log p⃗_A, log p⃗_B), for the level lines.
 const AXES = {
@@ -740,18 +758,17 @@ const AXES = {
 };
 
 Object.assign(particles, {
-  follow: true,   // frame the current step's particles (else every step's)
   axes: 'turned',
   plane() {
     const P = S.pool, d = particleData(P);
     this.d = d;
     this.uv = d.pos.map((row) => row.map(AXES[this.axes].to));
+    this.frame = frameOf(this.uv, d.alive, this.axes);   // fixed for the whole run: the animation never re-frames
     document.querySelectorAll('[data-pv-axes]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pvAxes === this.axes)));
     const el = $('#pview');
     this.svgP = d3.select(el);
     const k = Math.min(d.T, this.k ?? d.T);
     $('#pv-step').max = d.T; $('#pv-step').value = k;
-    $('#pv-follow').checked = this.follow;
     $('#pv-sub').innerHTML = (P.method === 'smc'
       ? `${d.N} particles, ${d.T} steps; ${resampledText(P.smc.steps.filter((s_) => s_.resampled).length)}.`
       : `${d.N} completions drawn independently (importance sampling), ${d.T} steps.`)
@@ -781,14 +798,7 @@ Object.assign(particles, {
     const W = el.clientWidth || 320, H = el.clientHeight || 300, m = { l: 36, r: 8, t: 8, b: 28 };
     // The frame: the points it must show, padded; the empty prefix (0, 0) always in it when everything is shown.
     const A = AXES[this.axes];
-    const pts = this.follow ? [...uv[k], ...(k > 0 ? uv[k - 1] : [])] : [...uv.flat(), [0, 0]];
-    const pad = ([lo, hi]) => { const p = 0.08 * (hi - lo || 1); return [lo - p, hi + p]; };
-    // turned: keep the zero line (agreement) in view; A vs B: keep the frame square in log units, so the diagonal is 45°
-    let ux = pad(d3.extent(pts, (q) => q[0])), vy = pad(d3.extent(this.axes === 'turned' ? [...pts.map((q) => q[1]), 0] : pts.map((q) => q[1])));
-    if (this.axes === 'ab') {
-      const span = Math.max(ux[1] - ux[0], vy[1] - vy[0]), cx = (ux[0] + ux[1]) / 2, cy = (vy[0] + vy[1]) / 2;
-      ux = [cx - span / 2, cx + span / 2]; vy = [cy - span / 2, cy + span / 2];
-    }
+    const [ux, vy] = this.frame;
     const x = d3.scaleLinear().domain(ux).range([m.l, W - m.r]), y = d3.scaleLinear().domain(vy).range([H - m.b, m.t]);
     Object.assign(this, { x, y });
     svg.selectAll('*').remove();
@@ -813,14 +823,14 @@ Object.assign(particles, {
     svg.append('text').attr('class', 'axis-lab').attr('transform', `translate(10,${(m.t + H - m.b) / 2}) rotate(-90)`).attr('text-anchor', 'middle').text(A.y);
     const clip = svg.append('clipPath').attr('id', 'pv-clip').append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.r - m.l).attr('height', H - m.b - m.t);
     const g = svg.append('g').attr('clip-path', 'url(#pv-clip)');
-    // the trails so far (in follow mode only the last few steps are in the frame anyway)
-    for (let t = Math.max(1, this.follow ? k - 3 : 1); t <= k; t++) for (let j = 0; j < N; j++) {
+    // the trails so far
+    for (let t = 1; t <= k; t++) for (let j = 0; j < N; j++) {
       const p0 = uv[t - 1][from(t, j)], p1 = uv[t][j];
       if (p0[0] === p1[0] && p0[1] === p1[1]) continue;
       g.append('line').attr('x1', x(p0[0])).attr('y1', y(p0[1])).attr('x2', x(p1[0])).attr('y2', y(p1[1])).attr('stroke', ink).attr('stroke-opacity', 0.08);
     }
     // the shells: the outline of the particles still being generated, at each step so far
-    for (let t = Math.max(1, this.follow ? k - 3 : 1); t <= k; t++) {
+    for (let t = 1; t <= k; t++) {
       const q = uv[t].filter((_, j) => alive[t][j]).map(([u, v]) => [x(u), y(v)]);
       const hull = q.length >= 3 ? d3.polygonHull(q) : null;
       if (hull) g.append('path').attr('d', `M${hull.join('L')}Z`).attr('fill', t === k ? acc : 'none').attr('fill-opacity', t === k ? 0.06 : 0)
@@ -925,7 +935,6 @@ function wire() {
     settingsChanged();
   };
   document.querySelectorAll('[data-pv-axes]').forEach((b) => (b.onclick = () => { particles.axes = b.dataset.pvAxes; particles.plane(); }));
-  $('#pv-follow').onchange = (e) => { particles.follow = e.target.checked; particles.stepTo(particles.k); };
   $('#pv-step').oninput = (e) => { clearInterval(particles.timer); $('#pv-play').textContent = '▶'; particles.stepTo(+e.target.value); };
   $('#pv-play').onclick = () => {
     if (particles.timer) { clearInterval(particles.timer); particles.timer = null; $('#pv-play').textContent = '▶'; return; }
