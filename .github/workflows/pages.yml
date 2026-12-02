@@ -34,6 +34,26 @@ jobs:
           cp -r js "_site/$V/"
           sed -i "s#src=\"js/ensemble.js\"#src=\"$V/js/ensemble.js\"#" _site/index.html
           grep -q "$V/js/ensemble.js" _site/index.html
+      - name: Assemble the preview (the exploration branch, at /preview/)
+        # Tim (2 Dec): work in progress lives on a branch and is shown at /preview/ (same site, so sign-in and
+        # live runs work there too). Only main may deploy the site, so this runs on main's pushes, and by hand
+        # (workflow_dispatch) after a push to the branch. No branch, no preview.
+        env:
+          PREVIEW: claude/modest-carson-6n2spo
+        run: |
+          if git fetch --depth=1 origin "$PREVIEW"; then
+            git worktree add /tmp/preview FETCH_HEAD
+            P="v-$(git rev-parse --short=8 FETCH_HEAD)"
+            mkdir -p "_site/preview/$P"
+            cp -r /tmp/preview/index.html /tmp/preview/data _site/preview/
+            cp -r /tmp/preview/js "_site/preview/$P/"
+            sed -i "s#src=\"js/ensemble.js\"#src=\"$P/js/ensemble.js\"#" _site/preview/index.html
+            grep -q "$P/js/ensemble.js" _site/preview/index.html
+            sed -i 's#<p class="note"><b>Work in progress.</b> This demo is still being built.</p>#<p class="note"><b>Preview</b> of work in progress (branch '"$PREVIEW"'), not the demo. <a href="../">The demo</a>.</p>#' _site/preview/index.html
+            sed -i 's#<head>#<head>\n<meta name="robots" content="noindex">#' _site/preview/index.html
+          else
+            echo "no branch $PREVIEW: no preview"
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
