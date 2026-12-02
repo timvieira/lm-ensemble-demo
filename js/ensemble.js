@@ -759,11 +759,13 @@ const AXES = {
 
 Object.assign(particles, {
   axes: 'turned',
+  zt: d3.zoomIdentity,   // the visitor's pan and zoom of the plane (kept across steps; reset with the run or layout)
   plane() {
     const P = S.pool, d = particleData(P);
     this.d = d;
     this.uv = d.pos.map((row) => row.map(AXES[this.axes].to));
     this.frame = frameOf(this.uv, d.alive, this.axes);   // fixed for the whole run: the animation never re-frames
+    this.zt = d3.zoomIdentity;
     document.querySelectorAll('[data-pv-axes]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pvAxes === this.axes)));
     const el = $('#pview');
     this.svgP = d3.select(el);
@@ -776,17 +778,17 @@ Object.assign(particles, {
         ? ' Each starts at the empty prefix (left, at 0) and moves left with every token, up when prompt A likes the token more, down when B does.'
         : ' Each starts at the empty prefix (top right, at 0, 0) and moves down and left with every token; on the dashed diagonal both prompts like it as much.')
       + ' The grey lines are where the target is constant.';
-    const { N, from } = d;
-    this.svgP.on('pointermove', (ev) => {
-      if (!this.x) return;
-      const [px, py] = d3.pointer(ev, el), kk = this.k;
-      let best = -1, bd = 100;
-      this.uv[kk].forEach(([u, v], j) => { const dd = (this.x(u) - px) ** 2 + (this.y(v) - py) ** 2; if (dd < bd) { bd = dd; best = j; } });
-      if (best < 0) return;
-      let j = best;   // follow the slot forward to the end, through later resamplings (its first copy)
-      for (let t = kk + 1; t <= d.T && j >= 0; t++) { if (d.resampledAfter[t - 2]) { const nx = []; for (let q = 0; q < N; q++) if (from(t, q) === j) nx.push(q); j = nx.length ? nx[0] : -1; } }
-      plot.highlight(j);
-    }).on('pointerleave', () => plot.highlight(-1));
+    // The main plot's gestures: wheel or pinch zooms; Shift-drag, right-drag or two fingers move; double-click resets.
+    // Hover (mouse), click or tap a particle to inspect it.
+    const zoom = d3.zoom().scaleExtent([0.5, 50])
+      .filter((e) => e.type === 'wheel' || (e.type === 'mousedown' && (e.shiftKey || e.button === 2)) || (e.type === 'touchstart' && e.touches.length >= 2))
+      .on('zoom', (e) => { this.zt = e.transform; tip(-1); cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.stepTo(this.k)); });
+    this.svgP.property('__zoom', d3.zoomIdentity).call(zoom).on('dblclick.zoom', null)
+      .on('dblclick', () => this.svgP.call(zoom.transform, d3.zoomIdentity))
+      .on('contextmenu', (e) => e.preventDefault())
+      .on('pointermove', (ev) => { if (ev.pointerType === 'mouse') this.inspect(ev, 12); })
+      .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') { plot.highlight(-1); tip(-1); } })
+      .on('click', (ev) => this.inspect(ev, ev.pointerType === 'mouse' ? 12 : 26));
     this.stepTo(k);
   },
   // Draw step k: the frame (this step's particles, or every step's), the target's level lines, the trails so far,
@@ -798,8 +800,10 @@ Object.assign(particles, {
     const W = el.clientWidth || 320, H = el.clientHeight || 300, m = { l: 36, r: 8, t: 8, b: 28 };
     // The frame: the points it must show, padded; the empty prefix (0, 0) always in it when everything is shown.
     const A = AXES[this.axes];
-    const [ux, vy] = this.frame;
-    const x = d3.scaleLinear().domain(ux).range([m.l, W - m.r]), y = d3.scaleLinear().domain(vy).range([H - m.b, m.t]);
+    const [ux0, vy0] = this.frame;
+    const x = this.zt.rescaleX(d3.scaleLinear().domain(ux0).range([m.l, W - m.r]));
+    const y = this.zt.rescaleY(d3.scaleLinear().domain(vy0).range([H - m.b, m.t]));
+    const ux = x.domain(), vy = y.domain();
     Object.assign(this, { x, y });
     svg.selectAll('*').remove();
     const ink = css('--ink'), mute = css('--muted'), acc = css('--accent');
@@ -840,8 +844,73 @@ Object.assign(particles, {
       const on = alive[k][j], r = w[k] ? 1 + 3 * Math.sqrt(w[k][j]) : 1.8;
       g.append('circle').attr('cx', x(u)).attr('cy', y(v)).attr('r', on ? r : 1.2).attr('fill', on ? ink : mute).attr('fill-opacity', on ? 0.75 : 0.4);
     });
+    // The five best-ranked completions (red, labelled, as in the main plot): where each is at this step.
+    const lab = [];
+    for (const i of S.sel) {
+      const r = this.rowAt(i, k), [u, v] = uv[k][r];
+      const px = x(u), py = y(v);
+      g.append('circle').attr('cx', px).attr('cy', py).attr('r', 3.2).attr('fill', acc).attr('stroke', css('--surface')).attr('stroke-width', 0.8);
+      if (px >= m.l && px <= W - m.r && py >= m.t && py <= H - m.b) lab.push({ i, px, py });
+    }
+    lab.sort((a, b) => a.py - b.py);
+    const placed = [];
+    for (const it of lab) {
+      let ly = it.py + 4;
+      for (const q of placed) if (Math.abs(q.px - it.px) < 120 && Math.abs(q.ly - ly) < 14) ly = q.ly + 14;
+      placed.push({ px: it.px, ly });
+      const end = it.px > W - m.r - 120;
+      g.append('text').attr('class', 'lbl').attr('x', it.px + (end ? -6 : 6)).attr('y', ly).attr('text-anchor', end ? 'end' : 'start')
+        .style('font-size', '12px').text(words(this.prefixText(it.i, k) ?? S.pool.samples[it.i].text, 4) || '…');
+    }
+    this.geom = { x, y, m, W, H };
     this.path = g.append('path').attr('fill', 'none').attr('stroke', acc).attr('stroke-width', 2);
     this.highlightPlane(S.hover);
+  },
+  // The row of final particle i at step k (back through the resamplings), and its text after k tokens (SMC records
+  // keep each completion's tokens; IS records don't, so there it is null).
+  rowAt(i, k) {
+    let j = i;
+    for (let t = this.d.T; t > k; t--) j = this.d.from(t, j);
+    return j;
+  },
+  prefixText(i, k) {
+    const toks = S.pool.samples[i].tokens;
+    return toks ? toks.slice(0, k).join('') : null;
+  },
+  // The particle nearest the pointer at this step: highlight the completion it leads to and say what it is.
+  inspect(ev, r) {
+    if (!this.geom) return;
+    const { x, y } = this.geom, d = this.d, k = this.k, [px, py] = d3.pointer(ev, this.svgP.node());
+    let best = -1, bd = r * r;
+    this.uv[k].forEach(([u, v], j) => { const dd = (x(u) - px) ** 2 + (y(v) - py) ** 2; if (dd < bd) { bd = dd; best = j; } });
+    if (best < 0) { plot.highlight(-1); tip(-1); return; }
+    // forward to the end: through later resamplings, its first copy; none if it was dropped
+    let j = best, dropped = null;
+    for (let t = k + 1; t <= d.T && j >= 0; t++) {
+      if (d.resampledAfter[t - 2]) {
+        let nx = -1;
+        for (let q = 0; q < d.N; q++) if (d.from(t, q) === j) { nx = q; break; }
+        if (nx < 0) dropped = t - 1;
+        j = nx;
+      }
+    }
+    plot.highlight(j);
+    const [la, lb] = d.pos[k][best], wk = d.w[k], share = wk ? wk[best] / wk.reduce((a, b) => a + b, 0) : null;
+    const nums = `<div class="m">step ${k} · ${tex('\\log \\vec p_A')} ${fmt(la, 2)} · ${tex('\\log \\vec p_B')} ${fmt(lb, 2)}${share != null ? ` · weight ${pctOf(share)}` : ''}${d.alive[k][best] ? '' : ' · finished'}</div>`;
+    let body;
+    if (j < 0) body = `<i>Dropped at the resampling after step ${dropped}.</i>`;
+    else {
+      const s_ = S.pool.samples[j], pre = this.prefixText(j, k);
+      body = pre != null
+        ? `<b>${esc(pre.trim()) || '<i>(the empty prefix)</i>'}</b>${pre.length < s_.text.length ? `<span class="m"> → ${shown(s_)}</span>` : ''}`
+        : `${shown(s_)} <span class="m">(after ${Math.min(k, s_.nTokens)} of its ${s_.nTokens} tokens)</span>`;
+    }
+    const el = $('#tip');
+    el.innerHTML = body + nums;
+    el.hidden = false;
+    const rr = el.getBoundingClientRect();
+    el.style.left = Math.min(ev.clientX + 14, innerWidth - rr.width - 8) + 'px';
+    el.style.top = Math.min(ev.clientY + 14, innerHeight - rr.height - 8) + 'px';
   },
   highlightPlane(i) {
     if (!this.path || !this.d) return;
