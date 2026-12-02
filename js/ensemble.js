@@ -834,11 +834,14 @@ Object.assign(particles, {
       g.append('line').attr('x1', x(p0[0])).attr('y1', y(p0[1])).attr('x2', x(p1[0])).attr('y2', y(p1[1])).attr('stroke', ink).attr('stroke-opacity', 0.08);
     }
     // the shells: the outline of the particles still being generated, at each step so far
-    for (let t = 1; t <= k; t++) {
+    // Earlier shells fade with their age (Tim: the ghosts fade away): 40% fainter per step back, gone after ~6.
+    for (let t = Math.max(1, k - 6); t <= k; t++) {
+      const fade = 0.35 * 0.6 ** (k - t);
+      if (t < k && fade < 0.02) continue;
       const q = uv[t].filter((_, j) => alive[t][j]).map(([u, v]) => [x(u), y(v)]);
       const hull = q.length >= 3 ? d3.polygonHull(q) : null;
       if (hull) g.append('path').attr('d', `M${hull.join('L')}Z`).attr('fill', t === k ? acc : 'none').attr('fill-opacity', t === k ? 0.06 : 0)
-        .attr('stroke', t === k ? acc : ink).attr('stroke-opacity', t === k ? 0.9 : 0.3).attr('stroke-width', t === k ? 1.4 : 0.8);
+        .attr('stroke', t === k ? acc : ink).attr('stroke-opacity', t === k ? 0.9 : fade).attr('stroke-width', t === k ? 1.4 : 0.8);
     }
     uv[k].forEach(([u, v], j) => {
       const on = alive[k][j], r = w[k] ? 1 + 3 * Math.sqrt(w[k][j]) : 1.8;
